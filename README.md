@@ -1,0 +1,67 @@
+# Colis
+
+Colis (“parcel” in French) is a terminal package manager for Arch Linux and CachyOS. Browse repositories, the AUR and installed packages from one screen, then review installs, removals and cache cleanup. Its indigo parcel with gold packing tape joins the Noctalia terminal family alongside Rossignol, Sillage and Navette.
+
+![Colis browsing a demo package catalog](docs/screenshot.png)
+
+Built in Rust with Ratatui, Colis inherits Kitty’s Noctalia ANSI colors. The **Colis** desktop launcher opens a dedicated Kitty window with app ID `local.colis.Packages`.
+
+## Run
+
+```sh
+mise exec -- cargo run --locked -- [repo|aur|installed|clean]
+```
+
+Leave out the mode to start in Repositories. The Arch package also installs `pkg` as a command alias so existing terminal invocations keep working once the old Fish function is retired.
+
+### Package workflows
+
+- **Repositories and AUR:** Filter by name, inspect metadata, and mark several packages for one transaction. Repository choices follow Pacman’s configured priority.
+- **Installed:** Review the full dependency removal plan, install reasons, and reverse dependencies. Removal stops if the plan includes a protected package or changes before execution.
+- **Cleanup:** Review orphans, preview how much space the Pacman cache cleanup would free, or open Paru’s interactive AUR cache cleanup.
+
+Press `Y` from a transaction review to open the command in the terminal. Pacman and Paru keep their normal prompts. Colis reads the existing package databases and never refreshes Pacman’s sync database on its own. It stores no configuration or session data. Where the local `pkglist-update` Fish function is present, Colis runs it after install or removal attempts.
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| `1`–`4` / `Alt+R`, `Alt+A`, `Alt+I`, `Alt+C` | Repositories, AUR, Installed, Cleanup |
+| `↑` / `↓`, `PgUp` / `PgDn` | Move through the active view |
+| `/`, then `Enter` or `Esc` | Filter by package name and leave the editor |
+| `Tab` | Mark or unmark a package and move down |
+| `Alt+P` | Toggle full-width details |
+| `Alt+J` / `Alt+K`, `Alt+D` / `Alt+U` | Scroll details |
+| `Enter`, then `Y` | Review and run a transaction |
+| `Esc` / `N` | Cancel a transaction review |
+| `F5` | Reload package data |
+| `?` / `F1` | Keyboard shortcuts |
+| `q` / `Ctrl+Q` | Quit |
+
+You can click tabs, package rows, and bottom-bar actions. The mouse wheel scrolls the pane under the pointer.
+
+## Arch package
+
+From a committed checkout:
+
+```sh
+git archive --prefix=colis-0.1.0/ -o packaging/arch/colis-0.1.0.tar.gz HEAD
+mkdir -p dist
+PKGDEST="$PWD/dist" mise exec -- makepkg -D packaging/arch -Cf
+sudo pacman -U dist/colis-0.1.0-1-x86_64.pkg.tar.zst
+```
+
+When using the Rust toolchain from mise instead of the Arch `rust` package, use `-Cfd` after verifying the other build dependencies are installed.
+
+## License
+
+GPL-3.0-or-later.
+
+## Credits
+
+Thanks to these open source projects:
+
+- [Rossignol](https://codeberg.org/souzaricardo/rossignol) (GPL-3.0-or-later): terminal layout, interaction and icon style reference.
+- [Noctalia](https://noctalia.dev/) (MIT): terminal palette and app family design.
+- [Ratatui](https://ratatui.rs/) (MIT): terminal widgets and rendering.
+- [Pacman](https://gitlab.archlinux.org/pacman/pacman) (GPL-2.0-or-later), [pacman-contrib](https://gitlab.archlinux.org/pacman/pacman-contrib) (GPL-2.0-or-later) and [Paru](https://github.com/Morganamilo/paru) (GPL-3.0-or-later): package and cache operations.

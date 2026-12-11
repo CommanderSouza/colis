@@ -1,0 +1,16 @@
+[package]
+name = "colis"
+version = "0.1.0"
+edition = "2024"
+description = "A Noctalia terminal package manager for Arch Linux"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
+signal-hook = "0.3"
+unicode-width = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

@@ -1,0 +1,39 @@
+pkgname=colis
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A Noctalia terminal package manager for Arch Linux'
+arch=('x86_64')
+license=('GPL-3.0-or-later')
+depends=('glibc' 'libgcc' 'coreutils' 'pacman' 'pacman-contrib' 'paru' 'sudo' 'kitty' 'hicolor-icon-theme')
+makedepends=('rust')
+checkdepends=('desktop-file-utils')
+conflicts=('pkg')
+source=("${pkgname}-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+_app_id=local.colis.Packages
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  cargo build --frozen --release
+}
+
+check() {
+  cd "${pkgname}-${pkgver}"
+  cargo test --frozen --release
+  "target/release/$pkgname" --version | grep -Fx "$pkgname $pkgver"
+  desktop-file-validate "assets/$_app_id.desktop"
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  ln -s "$pkgname" "$pkgdir/usr/bin/pkg"
+  install -Dm644 "assets/$_app_id.desktop" "$pkgdir/usr/share/applications/$_app_id.desktop"
+  install -Dm644 "assets/$_app_id.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_app_id.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

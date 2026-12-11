@@ -1,0 +1,475 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Repo,
+    Aur,
+    Installed,
+    Clean,
+}
+
+impl Source {
+    pub const ALL: [Self; 4] = [Self::Repo, Self::Aur, Self::Installed, Self::Clean];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Repo => "󰏗 Repositories",
+            Self::Aur => "󰣇 AUR",
+            Self::Installed => "󰄬 Installed",
+            Self::Clean => "󰃢 Cleanup",
+        }
+    }
+
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::Repo | Self::Aur => "Install",
+            Self::Installed => "Remove",
+            Self::Clean => "Review",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    pub repo: String,
+    pub installed: bool,
+}
+
+impl Package {
+    fn target(&self) -> String {
+        if self.repo.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.repo, self.name)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Cleanup {
+    Orphans,
+    Pacman,
+    Aur,
+}
+
+impl Cleanup {
+    pub const ALL: [Self; 3] = [Self::Orphans, Self::Pacman, Self::Aur];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Orphans => "󰆴 Orphaned dependencies",
+            Self::Pacman => "󰉋 Pacman package cache",
+            Self::Aur => "󰣇 Paru build cache",
+        }
+    }
+}
+
+pub fn list(source: Source) -> Result<Vec<Package>> {
+    let text = match source {
+        Source::Repo => query("pacman", &["-Sl"], false)?,
+        Source::Aur => query("paru", &["-Slqa"], false)?,
+        Source::Installed => query("pacman", &["-Q"], false)?,
+        Source::Clean => return Ok(Vec::new()),
+    };
+    Ok(parse_catalog(source, &text))
+}
+
+fn parse_catalog(source: Source, text: &str) -> Vec<Package> {
+    let mut packages = BTreeMap::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let repo = match source {
+            Source::Repo => words.next().unwrap_or_default(),
+            _ => "",
+        };
+        let Some(name) = words.next().filter(|name| valid_name(name)) else {
+            continue;
+        };
+        if !repo.is_empty() && !valid_name(repo) {
+            continue;
+        }
+        let version = words.next().unwrap_or_default();
+        let installed = source == Source::Installed
+            || words
+                .next()
+                .is_some_and(|word| word == "[installed]" || word == "[installed:");
+        // Pacman lists repositories in configured priority order.
+        packages.entry(name.to_owned()).or_insert_with(|| Package {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            repo: repo.to_owned(),
+            installed,
+        });
+    }
+    packages.into_values().collect()
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['-', '.'])
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"@._+-".contains(&byte))
+}
+
+pub fn details(source: Source, package: &Package) -> Result<String> {
+    let target = package.target();
+    let (tool, flag) = match source {
+        Source::Repo => ("pacman", "-Sii"),
+        Source::Aur => ("paru", "-Sia"),
+        Source::Installed => ("pacman", "-Qii"),
+        Source::Clean => unreachable!(),
+    };
+    query(tool, &[flag, "--", &target], false)
+}
+
+pub fn orphans() -> Result<Vec<String>> {
+    let output = query("pacman", &["-Qdtq"], true)?;
+    names(&output)
+}
+
+#[derive(Clone)]
+pub enum Operation {
+    Install(Source, Vec<String>),
+    Remove {
+        targets: Vec<String>,
+        planned: Vec<String>,
+        orphans: bool,
+    },
+    PacmanCache,
+    AurCache,
+}
+
+pub struct Review {
+    pub operation: Operation,
+    pub summary: String,
+}
+
+impl Review {
+    pub fn new(source: Source, packages: &[Package], cleanup: Cleanup) -> Result<Self> {
+        if source == Source::Clean {
+            return match cleanup {
+                Cleanup::Orphans => {
+                    let targets = orphans()?;
+                    if targets.is_empty() {
+                        return Err("There are no orphaned dependencies.".into());
+                    }
+                    removal(targets, true)
+                }
+                Cleanup::Pacman => {
+                    let older = cache_preview(&["-dvk2"])?;
+                    let uninstalled = cache_preview(&["-dvuk0"])?;
+                    Ok(Self {
+                        operation: Operation::PacmanCache,
+                        summary: format!("Keep two versions of installed packages and drop all versions of uninstalled packages.\n\nCommands:\n  sudo paccache -rk2\n  sudo paccache -ruk0\n\nOlder cache entries:\n{older}\nUninstalled package entries (may overlap):\n{uninstalled}"),
+                    })
+                }
+                Cleanup::Aur => Ok(Self {
+                    operation: Operation::AurCache,
+                    summary: "Let paru review cached AUR builds. Pacman’s package cache is handled separately.\n\nCommand:\n  paru -Sc --aur".into(),
+                }),
+            };
+        }
+        let targets: Vec<_> = packages.iter().map(Package::target).collect();
+        if source == Source::Installed {
+            return removal(targets, false);
+        }
+        let operation = Operation::Install(source, targets);
+        let (tool, args) = &operation.commands()[0];
+        let summary = format!(
+            "Packages:\n{}\n\nCommand:\n  {tool} {}",
+            packages
+                .iter()
+                .map(|p| p.target())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            args.join(" ")
+        );
+        Ok(Self { operation, summary })
+    }
+}
+
+fn removal(targets: Vec<String>, orphans: bool) -> Result<Review> {
+    let planned = removal_plan(&targets)?;
+    let mut args = vec!["-Qi", "--"];
+    args.extend(planned.iter().map(String::as_str));
+    let details = query("pacman", &args, false)?;
+    let metadata = details
+        .lines()
+        .filter(|line| {
+            line.is_empty()
+                || line.split_once(':').is_some_and(|(field, _)| {
+                    matches!(field.trim(), "Name" | "Install Reason" | "Required By")
+                })
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let summary = format!(
+        "Removal targets, including unused dependencies ({}):\n{}\n\nCommand (does not save modified config as .pacsave):\n  sudo pacman -Rns -- {}\n\n{}",
+        planned.len(),
+        planned.join(", "),
+        targets.join(" "),
+        metadata.trim_end()
+    );
+    Ok(Review {
+        operation: Operation::Remove {
+            targets,
+            planned,
+            orphans,
+        },
+        summary,
+    })
+}
+
+fn removal_plan(targets: &[String]) -> Result<Vec<String>> {
+    check_protected(targets)?;
+    let mut args = vec!["-Rsp", "--print-format", "%n", "--"];
+    args.extend(targets.iter().map(String::as_str));
+    let mut planned = names(&query("pacman", &args, false)?)?;
+    check_protected(&planned)?;
+    planned.sort_unstable();
+    if targets.is_empty() || targets.iter().any(|target| !planned.contains(target)) {
+        return Err("Pacman did not return a complete removal plan.".into());
+    }
+    Ok(planned)
+}
+
+fn check_protected(targets: &[String]) -> Result<()> {
+    const PROTECTED: &[&str] = &[
+        "base",
+        "base-devel",
+        "linux",
+        "linux-headers",
+        "linux-lts",
+        "linux-lts-headers",
+        "linux-zen",
+        "linux-zen-headers",
+        "nvidia-utils",
+        "nvidia-settings",
+        "nvidia-open",
+        "mesa",
+        "limine",
+        "limine-snapper-sync",
+        "limine-mkinitcpio-hook",
+        "snapper",
+        "snap-pac",
+        "systemd",
+        "pipewire",
+        "wireplumber",
+        "fish",
+        "umbriel",
+        "keyd",
+        "noctalia",
+        "pacman",
+        "sudo",
+        "glibc",
+        "mkinitcpio",
+        "colis",
+        "greetd",
+        "lib32-mesa",
+    ];
+    if let Some(name) = targets.iter().find(|name| {
+        PROTECTED.contains(&name.as_str())
+            || [
+                "linux-cachyos",
+                "linux-firmware",
+                "nvidia-",
+                "lib32-nvidia-",
+                "systemd-",
+                "pipewire-",
+                "noctalia-",
+                "greetd-",
+            ]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    }) {
+        return Err(format!("Removal includes protected package {name}."));
+    }
+    Ok(())
+}
+
+impl Operation {
+    fn commands(&self) -> Vec<(&'static str, Vec<String>)> {
+        let args = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Self::Install(Source::Repo, targets) => {
+                let mut command = args(&["pacman", "-S", "--needed", "--"]);
+                command.extend(targets.iter().cloned());
+                vec![("sudo", command)]
+            }
+            Self::Install(_, targets) => {
+                let mut command = args(&["-S", "--aur", "--needed", "--"]);
+                command.extend(targets.iter().cloned());
+                vec![("paru", command)]
+            }
+            Self::Remove { targets, .. } => {
+                let mut command = args(&["pacman", "-Rns", "--"]);
+                command.extend(targets.iter().cloned());
+                vec![("sudo", command)]
+            }
+            Self::PacmanCache => vec![
+                ("sudo", args(&["paccache", "-rk2"])),
+                ("sudo", args(&["paccache", "-ruk0"])),
+            ],
+            Self::AurCache => vec![("paru", args(&["-Sc", "--aur"]))],
+        }
+    }
+
+    pub fn run(&self) -> Result<()> {
+        if let Self::Remove {
+            targets,
+            planned,
+            orphans: only_orphans,
+        } = self
+        {
+            if *only_orphans {
+                let available = orphans()?;
+                if targets.iter().any(|name| !available.contains(name)) {
+                    return Err("Orphan list changed. Review the cleanup again.".into());
+                }
+            }
+            if removal_plan(targets)? != *planned {
+                return Err("Removal targets changed. Review the transaction again.".into());
+            }
+        }
+
+        let result = self.run_commands();
+        if matches!(self, Self::Install(..) | Self::Remove { .. }) {
+            refresh_package_lists();
+        }
+        if result.is_ok() && matches!(self, Self::Remove { .. }) {
+            match orphans() {
+                Ok(names) if names.is_empty() => println!("\nNo orphaned dependencies remain."),
+                Ok(names) => println!("\nOrphaned dependencies to review: {}", names.join(", ")),
+                Err(error) => eprintln!("\nCould not list orphans: {error}"),
+            }
+            println!("Check ~/.config, ~/.local/share, ~/.local/bin and dotfiles for leftovers.");
+        }
+        result
+    }
+
+    fn run_commands(&self) -> Result<()> {
+        for (tool, args) in self.commands() {
+            println!("\n  $ {tool} {}\n", args.join(" "));
+            io::stdout().flush().map_err(|error| error.to_string())?;
+            let mut command = Command::new(format!("/usr/bin/{tool}"));
+            if tool == "paru" {
+                command.env("PATH", system_path());
+            }
+            let status = command
+                .args(&args)
+                .status()
+                .map_err(|error| format!("{tool}: {error}"))?;
+            if !status.success() {
+                return Err(format!("{tool}: {status}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn cache_preview(args: &[&str]) -> Result<String> {
+    query("paccache", args, false)
+}
+
+fn refresh_package_lists() {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    let Some(hook) = config
+        .map(|dir| dir.join("fish/functions/pkglist-update.fish"))
+        .filter(|path| path.is_file())
+    else {
+        return;
+    };
+    // Optional local hook; other Arch installations need no Fish dependency.
+    let result = Command::new("/usr/bin/fish")
+        .args([
+            "--no-config",
+            "-c",
+            "source \"$argv[1]\"; and pkglist-update",
+        ])
+        .arg(hook)
+        .status();
+    match result {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("Could not refresh the local package lists: {status}"),
+        Err(error) => eprintln!("Could not refresh the local package lists: {error}"),
+    }
+}
+
+fn names(text: &str) -> Result<Vec<String>> {
+    text.lines()
+        .map(|name| {
+            valid_name(name)
+                .then(|| name.to_owned())
+                .ok_or_else(|| "Unexpected output from pacman.".into())
+        })
+        .collect()
+}
+
+fn system_path() -> OsString {
+    let mut path = OsString::from("/usr/bin");
+    if let Some(value) = env::var_os("PATH") {
+        path.push(":");
+        path.push(value);
+    }
+    path
+}
+
+fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
+    let mut command = Command::new("/usr/bin/timeout");
+    command
+        .arg("30s")
+        .arg(tool)
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null());
+    if tool == "paru" {
+        // Preserve the existing wrapper's system-toolchain behavior for paru's children.
+        command.env("PATH", system_path());
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("{tool}: {error}"))?;
+    if output.status.success()
+        || (allow_empty
+            && output.status.code() == Some(1)
+            && output.stdout.is_empty()
+            && output.stderr.is_empty())
+    {
+        return Ok(terminal_text(&output.stdout));
+    }
+    let error = terminal_text(&output.stderr);
+    if output.status.code() == Some(124) {
+        Err(format!("{tool} did not respond within 30 seconds."))
+    } else if error.trim().is_empty() {
+        Err(format!("{tool}: {}", output.status))
+    } else {
+        Err(error.trim().to_owned())
+    }
+}
+
+fn terminal_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

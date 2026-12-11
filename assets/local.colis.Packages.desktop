@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Colis
+GenericName=Package Manager
+Comment=Browse and manage Arch Linux packages
+Exec=env -u TMUX -u TMUX_PANE -u TERM_PROGRAM kitty --app-id local.colis.Packages --title Colis --session none -- colis
+Icon=local.colis.Packages
+Terminal=false
+StartupWMClass=local.colis.Packages
+Categories=Settings;PackageManager;
+Keywords=Arch;CachyOS;Pacman;Paru;AUR;
+StartupNotify=false

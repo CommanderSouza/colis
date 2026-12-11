@@ -1,0 +1,67 @@
+#!/bin/sh
+# A read-only package catalog for PTY checks and screenshots.
+case "$1" in
+    -Sl)
+        cat <<'CATALOG'
+core bat 0.26.0-1 [installed]
+core btop 1.4.5-1 [installed]
+core curl 8.18.0-1 [installed]
+core fd 10.3.0-1
+extra fzf 0.68.0-1 [installed]
+extra git-delta 0.18.2-2
+extra glow 2.1.1-1
+extra hyperfine 1.20.0-1
+extra imv 5.0.1-2
+extra jq 1.8.1-1 [installed]
+extra just 1.45.0-1
+extra lazygit 0.58.0-1
+extra less 692-1 [installed]
+extra mpv 0.41.0-1 [installed]
+extra ncmpcpp 0.10.1-1
+extra neovim 0.11.6-1 [installed]
+extra ripgrep 15.1.0-1 [installed]
+extra starship 1.24.1-1 [installed]
+extra stylua 2.3.1-1
+extra tmux 3.6a-1 [installed]
+extra yazi 26.1.4-1 [installed]
+extra zellij 0.43.1-1
+extra zoxide 0.9.8-1 [installed]
+CATALOG
+        ;;
+    -Sii)
+        cat <<INFO
+Repository      : ${3%/*}
+Name            : ${3#*/}
+Version         : 0.26.0-1
+Description     : A cat clone with syntax highlighting and Git integration
+Architecture    : x86_64
+URL             : https://github.com/sharkdp/bat
+Licenses        : Apache-2.0  MIT
+Groups          : None
+Provides        : None
+Depends On      : gcc-libs  glibc  oniguruma
+Optional Deps   : git: show modifications beside line numbers
+Required By     : None
+Conflicts With  : None
+Replaces        : None
+Download Size   : 2.74 MiB
+Installed Size  : 5.65 MiB
+INFO
+        ;;
+    -Q)
+        printf '%s\n' 'bat 0.26.0-1' 'linux-cachyos-lts 6.12.63-1'
+        ;;
+    -Qi|-Qii)
+        printf '%s\n' 'Name            : bat' 'Install Reason  : Explicitly installed' 'Required By     : None'
+        ;;
+    -Rsp)
+        printf '%s\n' bat
+        ;;
+    -Qdtq)
+        exit 1
+        ;;
+    *)
+        printf 'Unexpected pacman call: %s\n' "$*" >&2
+        exit 2
+        ;;
+esac
