@@ -317,6 +317,12 @@ fn overlay(frame: &mut Frame, app: &mut App, area: Rect) {
             review.summary.as_str(),
             true,
         ),
+        Some(Overlay::Error(error)) => (
+            " 󰀪 Could not prepare transaction ",
+            ERROR,
+            error.as_str(),
+            false,
+        ),
         None => return,
     };
     frame.render_widget(Clear, rect);

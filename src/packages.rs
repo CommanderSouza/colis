@@ -432,9 +432,14 @@ fn system_path() -> OsString {
 }
 
 fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
+    let seconds = if tool == "paru" && args == ["-Slqa"] {
+        60
+    } else {
+        30
+    };
     let mut command = Command::new("/usr/bin/timeout");
     command
-        .arg("30s")
+        .arg(format!("{seconds}s"))
         .arg(tool)
         .args(args)
         .env("LC_ALL", "C")
@@ -456,7 +461,7 @@ fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
     }
     let error = terminal_text(&output.stderr);
     if output.status.code() == Some(124) {
-        Err(format!("{tool} did not respond within 30 seconds."))
+        Err(format!("{tool} did not respond within {seconds} seconds."))
     } else if error.trim().is_empty() {
         Err(format!("{tool}: {}", output.status))
     } else {

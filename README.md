@@ -16,7 +16,7 @@ Leave out the mode to start in Repositories. The Arch package also installs `pkg
 
 ### Package workflows
 
-- **Repositories and AUR:** Filter by name, inspect metadata, and mark several packages for one transaction. Repository choices follow Pacman’s configured priority.
+- **Repositories and AUR:** Filter by name (including fuzzy matches), inspect metadata, and mark several packages for one transaction. Repository choices follow Pacman’s configured priority. The first AUR browse can take a moment while Paru fetches its catalog.
 - **Installed:** Review the full dependency removal plan, install reasons, and reverse dependencies. Removal stops if the plan includes a protected package or changes before execution.
 - **Cleanup:** Review orphans, preview how much space the Pacman cache cleanup would free, or open Paru’s interactive AUR cache cleanup.
 

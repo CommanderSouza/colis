@@ -31,6 +31,7 @@ pub enum Overlay {
     Help,
     Preparing,
     Review(Review),
+    Error(String),
 }
 
 enum Message {
@@ -183,10 +184,7 @@ impl App {
                 Message::Review(id, result) if id == self.review_id => {
                     self.overlay = match result {
                         Ok(review) => Some(Overlay::Review(review)),
-                        Err(error) => {
-                            self.notice = Some((true, error));
-                            None
-                        }
+                        Err(error) => Some(Overlay::Error(error)),
                     };
                 }
                 _ => {}
@@ -236,6 +234,11 @@ impl App {
         self.offset = 0;
         let needle = self.filter.trim().to_ascii_lowercase();
         let terms: Vec<_> = needle.split_whitespace().collect();
+        if terms.is_empty() {
+            self.visible = (0..self.packages().len()).collect();
+            self.invalidate_detail();
+            return;
+        }
         let mut matches: Vec<_> = self
             .packages()
             .iter()
