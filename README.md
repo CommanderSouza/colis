@@ -12,7 +12,7 @@ Built in Rust with Ratatui, Colis inherits Kitty’s Noctalia ANSI colors. The *
 mise exec -- cargo run --locked -- [repo|aur|installed|clean]
 ```
 
-Leave out the mode to start in Repositories. The Arch package also installs `pkg` as a command alias so existing terminal invocations keep working once the old Fish function is retired.
+Leave out the mode to start in Repositories. The Arch package provides both `colis` and `pkg` as terminal commands.
 
 ### Package workflows
 
