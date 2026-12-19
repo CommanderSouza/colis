@@ -16,6 +16,8 @@ pub enum Action {
     Search,
     Move(isize),
     Scroll(isize),
+    Page(isize),
+    Edge(bool),
     Row(usize),
     ToggleMark,
     Details,
@@ -83,6 +85,7 @@ pub struct App {
     pub details_focused: bool,
     pub overlay: Option<Overlay>,
     pub overlay_scroll: u16,
+    pub overlay_height: u16,
     pub notice: Option<(bool, String)>,
     pub hits: Vec<(Rect, Action)>,
     pub details_area: Rect,
@@ -118,6 +121,7 @@ impl App {
             details_focused: false,
             overlay: None,
             overlay_scroll: 0,
+            overlay_height: 0,
             notice: None,
             hits: Vec::new(),
             details_area: Rect::default(),
@@ -437,9 +441,18 @@ impl App {
                     self.overlay = None;
                     self.review_id += 1;
                 }
+                Action::Help if matches!(self.overlay, Some(Overlay::Help)) => {
+                    self.overlay = None;
+                }
                 Action::Scroll(delta) | Action::Move(delta) => {
                     self.overlay_scroll = scroll(self.overlay_scroll, delta, 3);
                 }
+                Action::Page(delta) => {
+                    let page = page_size(self.overlay_height);
+                    self.overlay_scroll = scroll(self.overlay_scroll, delta, page);
+                }
+                // Drawing clamps the offset to the last page.
+                Action::Edge(end) => self.overlay_scroll = if end { u16::MAX } else { 0 },
                 Action::Proceed if matches!(self.overlay, Some(Overlay::Review(_))) => {
                     if let Some(Overlay::Review(review)) = self.overlay.take() {
                         self.operation = Some(review.operation);
@@ -459,6 +472,19 @@ impl App {
                 self.action(Action::Scroll(delta))
             }
             Action::Move(delta) => self.select(self.cursor.saturating_add_signed(delta)),
+            Action::Page(delta) if self.details_only || self.details_focused => {
+                // The details block has a border above and below.
+                let page = page_size(self.details_area.height.saturating_sub(2));
+                self.detail_scroll = scroll(self.detail_scroll, delta, page);
+            }
+            Action::Page(delta) => {
+                let page = self.list_height.saturating_sub(1).max(1) as isize;
+                self.select(self.cursor.saturating_add_signed(delta * page));
+            }
+            Action::Edge(end) if self.details_only || self.details_focused => {
+                self.detail_scroll = if end { u16::MAX } else { 0 };
+            }
+            Action::Edge(end) => self.select(if end { usize::MAX } else { 0 }),
             Action::Scroll(delta) => self.detail_scroll = scroll(self.detail_scroll, delta, 3),
             Action::Row(index) => {
                 self.searching = false;
@@ -503,7 +529,6 @@ impl App {
 
     pub fn key(&mut self, key: KeyEvent) {
         use KeyCode::*;
-        let page = self.list_height.saturating_sub(1).max(1) as isize;
         let action = match (key.code, key.modifiers) {
             (Char('c' | 'q'), KeyModifiers::CONTROL) => Action::Quit,
             (Char('r'), KeyModifiers::ALT) => Action::Source(Source::Repo),
@@ -520,11 +545,14 @@ impl App {
             (F(5), _) => Action::Reload,
             (Up, _) => Action::Move(-1),
             (Down, _) => Action::Move(1),
-            (PageUp, _) => Action::Move(-page),
-            (PageDown, _) => Action::Move(page),
+            (PageUp, _) => Action::Page(-1),
+            (PageDown, _) => Action::Page(1),
+            (Home, _) if !self.searching => Action::Edge(false),
+            (End, _) if !self.searching => Action::Edge(true),
             (Enter, _) if self.overlay.is_some() => return,
             (Char('y' | 'Y'), _) if self.overlay.is_some() => Action::Proceed,
-            (Char('n' | 'N'), _) if self.overlay.is_some() => Action::Back,
+            (Char('n' | 'N' | 'q'), _) if self.overlay.is_some() => Action::Back,
+            (Char('?'), _) if self.overlay.is_some() => Action::Help,
             _ if self.overlay.is_some() => return,
             (Enter, _) if self.searching => {
                 self.searching = false;
@@ -534,6 +562,11 @@ impl App {
             (Tab, _) => Action::ToggleMark,
             (Backspace, _) if self.searching => {
                 self.filter.pop();
+                self.refilter();
+                return;
+            }
+            (Char('u'), KeyModifiers::CONTROL) if self.searching => {
+                self.filter.clear();
                 self.refilter();
                 return;
             }
@@ -583,6 +616,10 @@ impl App {
             _ => {}
         }
     }
+}
+
+fn page_size(height: u16) -> isize {
+    height.saturating_sub(1).max(1) as isize
 }
 
 fn scroll(current: u16, delta: isize, multiplier: isize) -> u16 {
@@ -649,5 +686,57 @@ mod tests {
         wait(&mut app);
         assert_eq!(app.current().unwrap().name, "fzf");
         assert!(app.marked.is_empty());
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn page_keys_move_one_page_in_the_list_and_the_details() {
+        let mut app = loaded(Source::Repo);
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(app.cursor, 9);
+        press(&mut app, KeyCode::End);
+        assert_eq!(app.cursor, app.len() - 1);
+        press(&mut app, KeyCode::Home);
+        assert_eq!(app.cursor, 0);
+
+        app.details_focused = true;
+        app.details_area = Rect::new(0, 0, 40, 12);
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(app.detail_scroll, 9);
+        press(&mut app, KeyCode::Down);
+        assert_eq!(app.detail_scroll, 12);
+        press(&mut app, KeyCode::PageUp);
+        assert_eq!(app.detail_scroll, 3);
+        assert_eq!(app.cursor, 0);
+    }
+
+    #[test]
+    fn help_key_toggles_and_q_closes_windows() {
+        let mut app = loaded(Source::Repo);
+        press(&mut app, KeyCode::Char('?'));
+        assert!(matches!(app.overlay, Some(Overlay::Help)));
+        press(&mut app, KeyCode::Char('?'));
+        assert!(app.overlay.is_none());
+        press(&mut app, KeyCode::F(1));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.overlay.is_none());
+        assert!(!app.quit);
+    }
+
+    #[test]
+    fn ctrl_u_clears_the_filter_while_typing() {
+        let mut app = loaded(Source::Repo);
+        press(&mut app, KeyCode::Char('/'));
+        for character in "zo".chars() {
+            press(&mut app, KeyCode::Char(character));
+        }
+        assert_eq!(app.len(), 1);
+        app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(app.filter.is_empty());
+        assert!(app.searching);
+        assert_eq!(app.len(), app.total());
     }
 }

@@ -333,6 +333,7 @@ fn overlay(frame: &mut Frame, app: &mut App, area: Rect) {
     let [body, footer] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(block.inner(rect));
     frame.render_widget(block, rect);
+    app.overlay_height = body.height;
     scrolling(
         frame,
         body,
@@ -437,10 +438,13 @@ const HELP: &str = "\
   F5                   Reload package data (keeps marks)
 
 󰍉 Browse
-  ↑ ↓ / PgUp PgDn      Move through packages
+  ↑ ↓ / PgUp PgDn      Move through packages or the focused details
+  Home / End           Jump to the first or last line
   /                    Filter by name (space separates terms)
   Enter / Esc          Leave the filter editor
+  Ctrl+U               Clear the filter while typing
   Tab                  Mark or unmark a package and move down
+  Esc                  Clear the filter, then the marks, then quit
   Alt+P                Toggle full-width details
   Alt+J/K, Alt+D/U     Scroll details
   Click / wheel        Select a row, use buttons, scroll the pane
@@ -451,5 +455,5 @@ const HELP: &str = "\
   Esc / N              Cancel review
 
 󰋖 General
-  ? / F1               Show shortcuts
-  q / Ctrl+Q           Quit";
+  ? / F1               Show or hide shortcuts
+  q / Ctrl+Q           Quit, or close the open window";

@@ -27,16 +27,19 @@ Press `Y` from a transaction review to open the command in the terminal. Pacman 
 | Key | Action |
 | --- | --- |
 | `1`–`4` / `Alt+R`, `Alt+A`, `Alt+I`, `Alt+C` | Repositories, AUR, Installed, Cleanup |
-| `↑` / `↓`, `PgUp` / `PgDn` | Move through the active view |
+| `↑` / `↓`, `PgUp` / `PgDn` | Move through the list, or scroll the focused details or review |
+| `Home` / `End` | Jump to the first or last line |
 | `/`, then `Enter` or `Esc` | Filter by package name and leave the editor |
+| `Ctrl+U` | Clear the filter while typing |
 | `Tab` | Mark or unmark a package and move down |
+| `Esc` | Clear the filter, then the marks, then quit |
 | `Alt+P` | Toggle full-width details |
 | `Alt+J` / `Alt+K`, `Alt+D` / `Alt+U` | Scroll details |
 | `Enter`, then `Y` | Review and run a transaction |
 | `Esc` / `N` | Cancel a transaction review |
 | `F5` | Reload package data, keeping marks and the highlighted package |
-| `?` / `F1` | Keyboard shortcuts |
-| `q` / `Ctrl+Q` | Quit |
+| `?` / `F1` | Show or hide keyboard shortcuts |
+| `q` / `Ctrl+Q` | Quit, or close the open review or help |
 
 You can click tabs, package rows, and bottom-bar actions. The mouse wheel scrolls the pane under the pointer.
 
