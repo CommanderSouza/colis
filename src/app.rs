@@ -41,6 +41,14 @@ enum Message {
     Orphans(usize, packages::Result<Vec<String>>),
 }
 
+/// Where the list was before a reload, so it can come back to the same packages.
+struct Place {
+    source: Source,
+    cursor: usize,
+    name: Option<String>,
+    marked: Vec<String>,
+}
+
 #[derive(Default)]
 enum Catalog {
     #[default]
@@ -59,6 +67,7 @@ pub struct App {
     detail_after: Instant,
     detail_key: Option<(Source, Package)>,
     orphan_summary: String,
+    place: Option<Place>,
     catalogs: [Catalog; 4],
     visible: Vec<usize>,
     marked: BTreeSet<usize>,
@@ -93,6 +102,7 @@ impl App {
             detail_after: Instant::now(),
             detail_key: None,
             orphan_summary: String::new(),
+            place: None,
             catalogs: Default::default(),
             visible: Vec::new(),
             marked: BTreeSet::new(),
@@ -137,14 +147,59 @@ impl App {
         });
     }
 
-    pub fn reload(&mut self) {
+    /// Reloads every catalog and comes back to the highlighted package.
+    /// Marks survive a manual reload but not a finished transaction.
+    pub fn reload(&mut self, keep_marks: bool) {
+        let marked = if keep_marks {
+            self.marked
+                .iter()
+                .map(|&index| self.packages()[index].name.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.place = Some(Place {
+            source: self.source,
+            cursor: self.cursor,
+            name: self.current().map(|package| package.name.clone()),
+            marked,
+        });
         self.generation += 1;
         self.catalogs = Default::default();
         self.marked.clear();
         self.orphan_summary.clear();
         self.refilter();
+        if self.source == Source::Clean {
+            let cursor = self.place.take().map_or(0, |place| place.cursor);
+            self.select(cursor);
+        }
         self.invalidate_detail();
         self.load();
+    }
+
+    fn restore_place(&mut self) {
+        let Some(place) = self.place.take() else {
+            return;
+        };
+        if place.source != self.source {
+            return;
+        }
+        let packages = self.packages();
+        let find = |name: &str| {
+            packages
+                .binary_search_by(|package| package.name.as_str().cmp(name))
+                .ok()
+        };
+        let marked: Vec<usize> = place.marked.iter().filter_map(|name| find(name)).collect();
+        let position = place
+            .name
+            .as_deref()
+            .and_then(find)
+            .and_then(|index| self.visible.iter().position(|&visible| visible == index));
+        self.marked.extend(marked);
+        if let Some(position) = position {
+            self.select(position);
+        }
     }
 
     pub fn tick(&mut self) {
@@ -157,6 +212,7 @@ impl App {
                     };
                     if source == self.source {
                         self.refilter();
+                        self.restore_place();
                     }
                 }
                 Message::Orphans(generation, result) if generation == self.generation => {
@@ -219,6 +275,7 @@ impl App {
             return;
         }
         self.source = source;
+        self.place = None;
         self.filter.clear();
         self.searching = false;
         self.details_only = false;
@@ -424,7 +481,7 @@ impl App {
                 self.searching = false;
                 self.prepare();
             }
-            Action::Reload => self.reload(),
+            Action::Reload => self.reload(true),
             Action::Help => {
                 self.overlay = Some(Overlay::Help);
                 self.overlay_scroll = 0;
@@ -540,4 +597,57 @@ fn match_score(name: &str, term: &str) -> Option<usize> {
     term.bytes()
         .all(|byte| remaining.any(|candidate| candidate == byte))
         .then_some(100 + name.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loaded(source: Source) -> App {
+        let mut app = App::new(source);
+        app.list_height = 10;
+        wait(&mut app);
+        app
+    }
+
+    fn wait(app: &mut App) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(app.catalogs[app.source as usize], Catalog::Loaded(_)) {
+            assert!(Instant::now() < deadline, "catalog did not load");
+            app.tick();
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn names(app: &App) -> Vec<String> {
+        app.marked
+            .iter()
+            .map(|&index| app.packages()[index].name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn manual_reload_keeps_the_highlighted_package_and_marks() {
+        let mut app = loaded(Source::Repo);
+        app.action(Action::Move(5));
+        app.action(Action::ToggleMark);
+        app.action(Action::ToggleMark);
+        let current = app.current().unwrap().name.clone();
+        app.action(Action::Reload);
+        wait(&mut app);
+        assert_eq!(app.current().unwrap().name, current);
+        assert_eq!(current, "hyperfine");
+        assert_eq!(names(&app), ["git-delta", "glow"]);
+    }
+
+    #[test]
+    fn reload_after_a_transaction_clears_marks_but_keeps_the_place() {
+        let mut app = loaded(Source::Repo);
+        app.action(Action::Move(3));
+        app.action(Action::ToggleMark);
+        app.reload(false);
+        wait(&mut app);
+        assert_eq!(app.current().unwrap().name, "fzf");
+        assert!(app.marked.is_empty());
+    }
 }

@@ -98,7 +98,7 @@ fn run(mut app: App) -> io::Result<()> {
                 enable_raw_mode()?;
                 execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
                 terminal.clear()?;
-                app.reload();
+                app.reload(false);
                 app.notice = Some(match result {
                     Ok(()) => (false, "Command finished. Reloading package data.".into()),
                     Err(error) => (true, error),

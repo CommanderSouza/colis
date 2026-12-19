@@ -34,7 +34,7 @@ Press `Y` from a transaction review to open the command in the terminal. Pacman 
 | `Alt+J` / `Alt+K`, `Alt+D` / `Alt+U` | Scroll details |
 | `Enter`, then `Y` | Review and run a transaction |
 | `Esc` / `N` | Cancel a transaction review |
-| `F5` | Reload package data |
+| `F5` | Reload package data, keeping marks and the highlighted package |
 | `?` / `F1` | Keyboard shortcuts |
 | `q` / `Ctrl+Q` | Quit |
 

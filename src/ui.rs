@@ -434,7 +434,7 @@ fn tabs_bar(frame: &mut Frame, app: &mut App, area: Rect, buttons: [(String, Sty
 const HELP: &str = "\
 󰓩 Sources
   1–4 / Alt+R, A, I, C  Repositories, AUR, installed, cleanup
-  F5                   Reload package data
+  F5                   Reload package data (keeps marks)
 
 󰍉 Browse
   ↑ ↓ / PgUp PgDn      Move through packages
