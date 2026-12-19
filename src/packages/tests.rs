@@ -33,3 +33,16 @@ fn protected_kernel_variants_and_firmware_cannot_be_removed() {
     assert!(error.contains("protected package linux-cachyos-lts"));
     assert!(check_protected(&["bat".into(), "linux-firmware-nvidia".into()]).is_err());
 }
+
+#[test]
+fn removal_review_shows_the_plan_from_pacman() {
+    let packages = parse_catalog(Source::Installed, "bat 0.26.0-1\n");
+    let review = Review::new(Source::Installed, &packages, Cleanup::Orphans).unwrap();
+    assert!(review.summary.contains("sudo pacman -Rns -- bat"));
+    assert!(review.summary.contains("Install Reason"));
+}
+
+#[test]
+fn tools_without_a_fixture_never_reach_the_system() {
+    assert!(list(Source::Aur).is_err());
+}

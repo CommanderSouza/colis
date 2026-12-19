@@ -440,7 +440,7 @@ fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
     let mut command = Command::new("/usr/bin/timeout");
     command
         .arg(format!("{seconds}s"))
-        .arg(tool)
+        .arg(program(tool))
         .args(args)
         .env("LC_ALL", "C")
         .stdin(Stdio::null());
@@ -467,6 +467,20 @@ fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
     } else {
         Err(error.trim().to_owned())
     }
+}
+
+#[cfg(not(test))]
+fn program(tool: &str) -> PathBuf {
+    PathBuf::from(tool)
+}
+
+/// Tests read the fake tools in tests/fixtures and never the real package databases.
+/// A tool without a fixture fails instead of falling back to the system one.
+#[cfg(test)]
+fn program(tool: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(tool)
 }
 
 fn terminal_text(bytes: &[u8]) -> String {
