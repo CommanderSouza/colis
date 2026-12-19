@@ -3,6 +3,8 @@ mod packages;
 mod ui;
 
 use std::io::{self, IsTerminal, Write};
+use std::os::unix::fs::MetadataExt;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -17,7 +19,9 @@ use signal_hook::{consts::SIGINT, flag, low_level};
 use app::App;
 use packages::{Operation, Source};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+const USAGE: &str = "Usage: colis [repo|aur|installed|clean]";
+
+fn main() -> ExitCode {
     let source = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Source::Repo,
         [mode] => match mode.as_str() {
@@ -27,25 +31,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "clean" => Source::Clean,
             "-V" | "--version" => {
                 println!("colis {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
+                return ExitCode::SUCCESS;
             }
             "-h" | "--help" => {
                 println!(
-                    "Colis — Arch Linux package manager\n\nUsage: colis [repo|aur|installed|clean]\n\nPress ? inside for shortcuts."
+                    "Colis — terminal package manager for Arch Linux\n\n{USAGE}\n\nModes:\n  repo       Repositories (default)\n  aur        AUR packages through Paru\n  installed  Installed packages\n  clean      Orphans and package caches\n\nPress ? inside Colis for keyboard shortcuts."
                 );
-                return Ok(());
+                return ExitCode::SUCCESS;
             }
-            _ => return Err("Usage: colis [repo|aur|installed|clean]".into()),
+            other => return usage_error(&format!("Unknown mode “{other}”.")),
         },
-        _ => return Err("Usage: colis [repo|aur|installed|clean]".into()),
+        _ => return usage_error("Give at most one mode."),
     };
+    if let Err(error) = check_environment() {
+        eprintln!("colis: {error}");
+        return ExitCode::FAILURE;
+    }
+    match run(App::new(source)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("colis: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn usage_error(message: &str) -> ExitCode {
+    eprintln!("colis: {message}\n{USAGE}");
+    ExitCode::from(2)
+}
+
+fn check_environment() -> Result<(), &'static str> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err("Colis needs an interactive terminal.".into());
+        return Err("Colis needs an interactive terminal.");
     }
-    if std::env::var_os("SUDO_USER").is_some() {
-        return Err("Run Colis as your normal user. It requests sudo when needed.".into());
+    // /proc/self belongs to the effective user; Paru refuses to run as root.
+    let root = std::fs::metadata("/proc/self").is_ok_and(|proc| proc.uid() == 0);
+    if root || std::env::var_os("SUDO_USER").is_some() {
+        return Err("Run Colis as your normal user. It asks for sudo when a command needs it.");
     }
-    run(App::new(source))?;
     Ok(())
 }
 
@@ -76,7 +100,7 @@ fn run(mut app: App) -> io::Result<()> {
                 terminal.clear()?;
                 app.reload();
                 app.notice = Some(match result {
-                    Ok(()) => (false, "Command finished. Package data refreshed.".into()),
+                    Ok(()) => (false, "Command finished. Reloading package data.".into()),
                     Err(error) => (true, error),
                 });
             }

@@ -511,9 +511,14 @@ impl Operation {
             let status = command
                 .args(&args)
                 .status()
-                .map_err(|error| format!("{tool}: {error}"))?;
+                .map_err(|error| format!("Could not start {tool}: {error}"))?;
             if !status.success() {
-                return Err(format!("{tool}: {status}"));
+                // Name the program sudo ran, so a cancelled prompt reads as pacman's answer.
+                let name = if tool == "sudo" { &args[0] } else { tool };
+                return Err(match status.code() {
+                    Some(code) => format!("{name} stopped with exit code {code}."),
+                    None => format!("{name} was interrupted."),
+                });
             }
         }
         Ok(())
