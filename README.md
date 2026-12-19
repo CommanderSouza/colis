@@ -48,10 +48,10 @@ You can click tabs, package rows, and bottom-bar actions. The mouse wheel scroll
 From a committed checkout:
 
 ```sh
-git archive --prefix=colis-0.1.0/ -o packaging/arch/colis-0.1.0.tar.gz HEAD
+git archive --prefix=colis-0.2.0/ -o packaging/arch/colis-0.2.0.tar.gz HEAD
 mkdir -p dist
 PKGDEST="$PWD/dist" mise exec -- makepkg -D packaging/arch -Cf
-sudo pacman -U dist/colis-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U dist/colis-0.2.0-1-x86_64.pkg.tar.zst
 ```
 
 When using the Rust toolchain from mise instead of the Arch `rust` package, use `-Cfd` after verifying the other build dependencies are installed.
