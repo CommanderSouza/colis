@@ -84,7 +84,7 @@ fn removal_review_shows_the_plan_from_pacman() {
 
 #[test]
 fn tools_without_a_fixture_never_reach_the_system() {
-    assert!(list(Source::Aur).is_err());
+    assert_eq!(list(Source::Aur).unwrap_err(), "paru is not installed.");
 }
 
 #[test]

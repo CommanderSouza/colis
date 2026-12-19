@@ -603,12 +603,12 @@ fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
         return Ok(terminal_text(&output.stdout));
     }
     let error = terminal_text(&output.stderr);
-    if output.status.code() == Some(124) {
-        Err(format!("{tool} did not respond within {seconds} seconds."))
-    } else if error.trim().is_empty() {
-        Err(format!("{tool}: {}", output.status))
-    } else {
-        Err(error.trim().to_owned())
+    match output.status.code() {
+        Some(124) => Err(format!("{tool} did not respond within {seconds} seconds.")),
+        // timeout(1) exits 127 when the program is missing.
+        Some(127) => Err(format!("{tool} is not installed.")),
+        _ if error.trim().is_empty() => Err(format!("{tool}: {}", output.status)),
+        _ => Err(error.trim().to_owned()),
     }
 }
 
