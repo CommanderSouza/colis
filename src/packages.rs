@@ -80,7 +80,22 @@ pub fn list(source: Source) -> Result<Vec<Package>> {
         Source::Installed => query("pacman", &["-Q"], false)?,
         Source::Clean => return Ok(Vec::new()),
     };
-    Ok(parse_catalog(source, &text))
+    let mut packages = parse_catalog(source, &text);
+    if source == Source::Aur {
+        // The AUR catalog has names only; foreign packages carry the installed state.
+        let foreign = query("pacman", &["-Qm"], true)?;
+        mark_installed(&mut packages, &parse_catalog(Source::Installed, &foreign));
+    }
+    Ok(packages)
+}
+
+fn mark_installed(packages: &mut [Package], installed: &[Package]) {
+    for package in packages {
+        if let Ok(index) = installed.binary_search_by(|local| local.name.cmp(&package.name)) {
+            package.installed = true;
+            package.version = installed[index].version.clone();
+        }
+    }
 }
 
 fn parse_catalog(source: Source, text: &str) -> Vec<Package> {

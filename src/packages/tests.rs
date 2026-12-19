@@ -86,3 +86,28 @@ fn removal_review_shows_the_plan_from_pacman() {
 fn tools_without_a_fixture_never_reach_the_system() {
     assert!(list(Source::Aur).is_err());
 }
+
+#[test]
+fn aur_catalog_shows_installed_foreign_packages() {
+    let mut packages = parse_catalog(Source::Aur, "colis\nparu\nrossignol\n");
+    let foreign = parse_catalog(Source::Installed, "paru 2.1.0-1\nrossignol 0.4.0-1\n");
+    mark_installed(&mut packages, &foreign);
+    let state: Vec<_> = packages
+        .iter()
+        .map(|package| {
+            (
+                package.name.as_str(),
+                package.installed,
+                package.version.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        state,
+        [
+            ("colis", false, ""),
+            ("paru", true, "2.1.0-1"),
+            ("rossignol", true, "0.4.0-1")
+        ]
+    );
+}
