@@ -183,19 +183,142 @@ impl Review {
         if source == Source::Installed {
             return removal(targets, false);
         }
+        let summary = match source {
+            Source::Repo => install_summary(&targets)?,
+            _ => aur_summary(packages),
+        };
         let operation = Operation::Install(source, targets);
         let (tool, args) = &operation.commands()[0];
-        let summary = format!(
-            "Packages:\n{}\n\nCommand:\n  {tool} {}",
-            packages
-                .iter()
-                .map(|p| p.target())
-                .collect::<Vec<_>>()
-                .join("\n"),
-            args.join(" ")
-        );
+        let summary = format!("{summary}\n\nCommand:\n  {tool} {}", args.join(" "));
         Ok(Self { operation, summary })
     }
+}
+
+/// Lists what Pacman would install, dependencies included, without a lock or root.
+fn install_summary(targets: &[String]) -> Result<String> {
+    let mut args = vec!["-Sp", "--needed", "--print-format", "%r/%n %v %s", "--"];
+    args.extend(targets.iter().map(String::as_str));
+    let plan = parse_install_plan(&query("pacman", &args, false)?)?;
+    let wanted: Vec<&str> = targets.iter().map(|target| base_name(target)).collect();
+    let skipped: Vec<&str> = wanted
+        .iter()
+        .copied()
+        .filter(|name| !plan.iter().any(|entry| base_name(&entry.target) == *name))
+        .collect();
+    if plan.is_empty() {
+        return Err(format!(
+            "Already installed and up to date: {}.",
+            skipped.join(", ")
+        ));
+    }
+    let dependencies = plan
+        .iter()
+        .filter(|entry| !wanted.contains(&base_name(&entry.target)))
+        .count();
+    let packages = plan.len() - dependencies;
+    let mut heading = format!("Install {}", count(packages, "package", "packages"));
+    if dependencies > 0 {
+        heading += &format!(" and {}", count(dependencies, "dependency", "dependencies"));
+    }
+    let total = plan.iter().map(|entry| entry.size).sum();
+    let width = plan
+        .iter()
+        .map(|entry| entry.target.len())
+        .max()
+        .unwrap_or(0);
+    let rows = plan
+        .iter()
+        .map(|entry| {
+            let dependency = !wanted.contains(&base_name(&entry.target));
+            format!(
+                "{} {:width$}  {}{}",
+                if dependency { "+" } else { " " },
+                entry.target,
+                entry.version,
+                if dependency { "  dependency" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut summary = format!(
+        "{heading}, up to {} to download:\n\n{rows}",
+        human_size(total)
+    );
+    if !skipped.is_empty() {
+        summary += &format!("\n\nAlready up to date, skipped: {}", skipped.join(", "));
+    }
+    Ok(summary)
+}
+
+fn aur_summary(packages: &[Package]) -> String {
+    let rows = packages
+        .iter()
+        .map(|package| {
+            if package.installed && !package.version.is_empty() {
+                format!("  {}  (installed {})", package.name, package.version)
+            } else {
+                format!("  {}", package.name)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "AUR packages:\n{rows}\n\nParu shows the build plan and asks you to review the PKGBUILDs before it builds anything."
+    )
+}
+
+struct Planned {
+    target: String,
+    version: String,
+    size: u64,
+}
+
+fn parse_install_plan(text: &str) -> Result<Vec<Planned>> {
+    let mut plan = Vec::new();
+    for line in text.lines().map(str::trim) {
+        // Pacman 6 prints nothing when --needed skips every target; other versions say so.
+        if line.is_empty() || line == "there is nothing to do" {
+            continue;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [target, version, size] = words[..] else {
+            return Err(format!("Unexpected output from pacman: {line}"));
+        };
+        let valid = target
+            .split_once('/')
+            .is_some_and(|(repo, name)| valid_name(repo) && valid_name(name));
+        let Some(size) = size.parse().ok().filter(|_| valid) else {
+            return Err(format!("Unexpected output from pacman: {line}"));
+        };
+        plan.push(Planned {
+            target: target.to_owned(),
+            version: version.to_owned(),
+            size,
+        });
+    }
+    Ok(plan)
+}
+
+fn base_name(target: &str) -> &str {
+    target.rsplit_once('/').map_or(target, |(_, name)| name)
+}
+
+fn count(number: usize, one: &str, many: &str) -> String {
+    format!("{number} {}", if number == 1 { one } else { many })
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 fn removal(targets: Vec<String>, orphans: bool) -> Result<Review> {

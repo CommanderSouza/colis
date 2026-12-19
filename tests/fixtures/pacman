@@ -48,6 +48,22 @@ Download Size   : 2.74 MiB
 Installed Size  : 5.65 MiB
 INFO
         ;;
+    -Sp)
+        # -Sp --needed --print-format FORMAT -- targets: installed ones are skipped.
+        shift 5
+        for target in "$@"; do
+            name=${target#*/}
+            case "$name" in
+                bat) ;;
+                git-delta)
+                    printf '%s\n' 'extra/libgit2 1:1.9.1-1 1153433' "extra/$name 0.18.2-2 2202010"
+                    ;;
+                *)
+                    printf '%s\n' "extra/$name 1.0-1 524288"
+                    ;;
+            esac
+        done
+        ;;
     -Q)
         printf '%s\n' 'bat 0.26.0-1' 'linux-cachyos-lts 6.12.63-1'
         ;;
