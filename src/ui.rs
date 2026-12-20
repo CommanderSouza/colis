@@ -39,6 +39,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     .areas(area);
     let count = if app.source == Source::Clean {
         "3 cleanup tools".to_owned()
+    } else if app.source == Source::Updates {
+        format!("{} updates ", app.len()).trim_end().to_owned()
     } else if app.filter.is_empty() {
         format!("{} packages  ·  {} marked", app.total(), app.marked())
     } else {
@@ -91,13 +93,15 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 Source::Aur => "2 󰣇",
                 Source::Installed => "3 󰄬",
                 Source::Clean => "4 󰃢",
+                Source::Updates => "5 󰚰",
             }
-        } else if area.width < 52 {
+        } else if area.width < 66 {
             match source {
                 Source::Repo => "󰏗 Repo",
                 Source::Aur => "󰣇 AUR",
                 Source::Installed => "󰄬 Local",
                 Source::Clean => "󰃢 Clean",
+                Source::Updates => "󰚰 Updates",
             }
         } else {
             source.title()
@@ -133,6 +137,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             false,
             if app.source == Source::Clean {
                 "Review a cleanup task before running it."
+            } else if app.source == Source::Updates {
+                "Enter reviews a system upgrade of everything listed."
             } else if app.details_only {
                 "Alt+P returns to the catalog."
             } else {
@@ -149,7 +155,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     );
     let mut keys = vec![("Enter", app.source.action(), Action::Review)];
     if area.width >= 70 && app.source != Source::Clean {
-        keys.push(("Tab", "Mark", Action::ToggleMark));
+        if app.source != Source::Updates {
+            keys.push(("Tab", "Mark", Action::ToggleMark));
+        }
         keys.push(("/", "Filter", Action::Search));
     }
     if area.width >= 39 {
@@ -181,6 +189,8 @@ fn highlight() -> Style {
 fn list(frame: &mut Frame, app: &mut App, area: Rect) {
     let title = if app.source == Source::Clean {
         " 󰃢 Tasks "
+    } else if app.source == Source::Updates {
+        " 󰚰 Updates "
     } else {
         " 󰏖 Packages "
     };
@@ -418,7 +428,12 @@ fn key_bar(frame: &mut Frame, app: &mut App, area: Rect, keys: &[(&str, &str, Ac
     }
 }
 
-fn tabs_bar(frame: &mut Frame, app: &mut App, area: Rect, buttons: [(String, Style, Action); 4]) {
+fn tabs_bar(
+    frame: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    buttons: [(String, Style, Action); Source::ALL.len()],
+) {
     let mut x = area.x;
     for (text, style, action) in buttons {
         let width = text.width() as u16;
@@ -434,7 +449,7 @@ fn tabs_bar(frame: &mut Frame, app: &mut App, area: Rect, buttons: [(String, Sty
 
 const HELP: &str = "\
 󰓩 Sources
-  1–4 / Alt+R, A, I, C  Repositories, AUR, installed, cleanup
+  1–5 / Alt+R, A, I, C, G  Repositories, AUR, installed, cleanup, updates
   F5                   Reload package data (keeps marks)
 
 󰍉 Browse
@@ -444,13 +459,14 @@ const HELP: &str = "\
   Enter / Esc          Leave the filter editor
   Ctrl+U               Clear the filter while typing
   Tab                  Mark or unmark a package and move down
-  Esc                  Clear the filter, then the marks, then quit
+  Esc                  Clear the filter, then the marks
   Alt+P                Toggle full-width details
   Alt+J/K, Alt+D/U     Scroll details
   Click / wheel        Select a row, use buttons, scroll the pane
 
 󰏗 Transactions
-  Enter                Review the highlighted item or marked batch
+  Enter                Review the highlighted item or marked batch;
+                       in Updates, a system upgrade of the whole list
   Y                    Run the reviewed command
   Esc / N              Cancel review
 

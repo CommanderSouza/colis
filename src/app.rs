@@ -65,12 +65,12 @@ pub struct App {
     receiver: Receiver<Message>,
     generation: usize,
     review_id: usize,
-    detail_pending: [bool; 4],
+    detail_pending: [bool; Source::ALL.len()],
     detail_after: Instant,
     detail_key: Option<(Source, Package)>,
     orphan_summary: String,
     place: Option<Place>,
-    catalogs: [Catalog; 4],
+    catalogs: [Catalog; Source::ALL.len()],
     visible: Vec<usize>,
     marked: BTreeSet<usize>,
     pub source: Source,
@@ -101,7 +101,7 @@ impl App {
             receiver,
             generation: 0,
             review_id: 0,
-            detail_pending: [false; 4],
+            detail_pending: [false; Source::ALL.len()],
             detail_after: Instant::now(),
             detail_key: None,
             orphan_summary: String::new(),
@@ -381,7 +381,11 @@ impl App {
     pub fn list_status(&self) -> (bool, &str) {
         match &self.catalogs[self.source as usize] {
             Catalog::Error(error) => (true, error),
+            Catalog::Loaded(_) if self.filter.is_empty() && self.source == Source::Updates => {
+                (false, "The system is up to date.")
+            }
             Catalog::Loaded(_) if self.filter.is_empty() => (false, "No packages found."),
+            _ if self.source == Source::Updates => (false, "Checking for updates…"),
             Catalog::Loaded(_) => (false, "No matches. Try another filter."),
             _ => (false, "Loading package catalog…"),
         }
@@ -406,7 +410,9 @@ impl App {
     }
 
     fn prepare(&mut self) {
-        let packages = if self.marked.is_empty() {
+        let packages = if self.source == Source::Updates {
+            self.packages().to_vec()
+        } else if self.marked.is_empty() {
             self.current().cloned().into_iter().collect()
         } else {
             self.marked
@@ -491,7 +497,7 @@ impl App {
                 self.details_focused = false;
                 self.select(index);
             }
-            Action::ToggleMark => {
+            Action::ToggleMark if self.source != Source::Updates => {
                 if let Some(&index) = self.visible.get(self.cursor) {
                     if !self.marked.insert(index) {
                         self.marked.remove(&index);
@@ -522,7 +528,7 @@ impl App {
                 self.refilter();
             }
             Action::Back if !self.marked.is_empty() => self.marked.clear(),
-            Action::Back | Action::Quit => self.quit = true,
+            Action::Quit => self.quit = true,
             _ => {}
         }
     }
@@ -535,6 +541,7 @@ impl App {
             (Char('a'), KeyModifiers::ALT) => Action::Source(Source::Aur),
             (Char('i'), KeyModifiers::ALT) => Action::Source(Source::Installed),
             (Char('c'), KeyModifiers::ALT) => Action::Source(Source::Clean),
+            (Char('g'), KeyModifiers::ALT) => Action::Source(Source::Updates),
             (Char('p'), KeyModifiers::ALT) => Action::Details,
             (Char('j'), KeyModifiers::ALT) => Action::Scroll(1),
             (Char('k'), KeyModifiers::ALT) => Action::Scroll(-1),
@@ -580,7 +587,7 @@ impl App {
             (Char('/'), _) => Action::Search,
             (Char('?'), _) => Action::Help,
             (Char('q'), _) => Action::Quit,
-            (Char(c @ '1'..='4'), _) => Action::Source(Source::ALL[c as usize - '1' as usize]),
+            (Char(c @ '1'..='5'), _) => Action::Source(Source::ALL[c as usize - '1' as usize]),
             _ => return,
         };
         self.action(action);
@@ -724,6 +731,52 @@ mod tests {
         press(&mut app, KeyCode::Char('q'));
         assert!(app.overlay.is_none());
         assert!(!app.quit);
+    }
+
+    #[test]
+    fn escape_never_quits_but_q_does() {
+        let mut app = loaded(Source::Repo);
+        press(&mut app, KeyCode::Char('/'));
+        press(&mut app, KeyCode::Char('z'));
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.searching);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.filter.is_empty());
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc);
+        assert!(!app.quit);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn updates_view_lists_updates_and_reviews_a_system_upgrade() {
+        let mut app = loaded(Source::Repo);
+        press(&mut app, KeyCode::Char('5'));
+        assert_eq!(app.source, Source::Updates);
+        wait(&mut app);
+        assert_eq!(app.len(), 3);
+        assert_eq!(app.current().unwrap().name, "fzf");
+        // Marking does not apply to a system upgrade.
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.marked(), 0);
+        press(&mut app, KeyCode::Enter);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !matches!(app.overlay, Some(Overlay::Review(_))) {
+            assert!(Instant::now() < deadline, "review did not open");
+            app.tick();
+            thread::sleep(Duration::from_millis(10));
+        }
+        let Some(Overlay::Review(review)) = &app.overlay else {
+            unreachable!()
+        };
+        assert!(review.summary.starts_with("Upgrade 3 packages"));
+        assert!(review.summary.contains("yay-bin  12.5.0-1 → 12.5.1-1  aur"));
+        press(&mut app, KeyCode::Char('y'));
+        assert!(matches!(app.operation, Some(Operation::Upgrade { .. })));
+        press(&mut app, KeyCode::Char('4'));
+        app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::ALT));
+        assert_eq!(app.source, Source::Updates);
     }
 
     #[test]

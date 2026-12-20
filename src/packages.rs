@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -13,10 +13,17 @@ pub enum Source {
     Aur,
     Installed,
     Clean,
+    Updates,
 }
 
 impl Source {
-    pub const ALL: [Self; 4] = [Self::Repo, Self::Aur, Self::Installed, Self::Clean];
+    pub const ALL: [Self; 5] = [
+        Self::Repo,
+        Self::Aur,
+        Self::Installed,
+        Self::Clean,
+        Self::Updates,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -24,6 +31,7 @@ impl Source {
             Self::Aur => "󰣇 AUR",
             Self::Installed => "󰄬 Installed",
             Self::Clean => "󰃢 Cleanup",
+            Self::Updates => "󰚰 Updates",
         }
     }
 
@@ -32,6 +40,7 @@ impl Source {
             Self::Repo | Self::Aur => "Install",
             Self::Installed => "Remove",
             Self::Clean => "Review",
+            Self::Updates => "Upgrade",
         }
     }
 }
@@ -79,6 +88,7 @@ pub fn list(source: Source) -> Result<Vec<Package>> {
         Source::Aur => query("paru", &["-Slqa"], false)?,
         Source::Installed => query("pacman", &["-Q"], false)?,
         Source::Clean => return Ok(Vec::new()),
+        Source::Updates => return updates(),
     };
     let mut packages = parse_catalog(source, &text);
     if source == Source::Aur {
@@ -87,6 +97,55 @@ pub fn list(source: Source) -> Result<Vec<Package>> {
         mark_installed(&mut packages, &parse_catalog(Source::Installed, &foreign));
     }
     Ok(packages)
+}
+
+/// Pending upgrades: repositories through `checkupdates` (a temporary database, no root)
+/// and the AUR through Paru. Nothing is synced into the real database.
+fn updates() -> Result<Vec<Package>> {
+    let repo = query_codes("checkupdates", &[], &[2]).map_err(|error| {
+        if error == "checkupdates is not installed." {
+            "checkupdates is not installed. Install pacman-contrib to list available updates."
+                .into()
+        } else {
+            error
+        }
+    })?;
+    // The repository column comes from the local sync database; it may stay empty.
+    let catalog = parse_catalog(
+        Source::Repo,
+        &query("pacman", &["-Sl"], false).unwrap_or_default(),
+    );
+    let repo_of = |name: &str| {
+        catalog
+            .binary_search_by(|package| package.name.as_str().cmp(name))
+            .map(|index| catalog[index].repo.clone())
+            .unwrap_or_default()
+    };
+    let mut packages = parse_updates(&repo, &repo_of);
+    match query("paru", &["-Qua"], true) {
+        Ok(aur) => packages.extend(parse_updates(&aur, &|_| "aur".to_owned())),
+        Err(error) if error == "paru is not installed." => {}
+        Err(error) => return Err(error),
+    }
+    packages.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(packages)
+}
+
+fn parse_updates(text: &str, repo_of: &dyn Fn(&str) -> String) -> Vec<Package> {
+    text.lines()
+        .filter_map(|line| {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let [name, old, "->", new] = words[..] else {
+                return None;
+            };
+            valid_name(name).then(|| Package {
+                name: name.to_owned(),
+                version: format!("{old} → {new}"),
+                repo: repo_of(name),
+                installed: true,
+            })
+        })
+        .collect()
 }
 
 fn mark_installed(packages: &mut [Package], installed: &[Package]) {
@@ -142,6 +201,10 @@ pub fn details(source: Source, package: &Package) -> Result<String> {
         Source::Repo => ("pacman", "-Sii"),
         Source::Aur => ("paru", "-Sia"),
         Source::Installed => ("pacman", "-Qii"),
+        Source::Updates => {
+            let info = query("pacman", &["-Qii", "--", &package.name], false)?;
+            return Ok(format!("Update : {}\n{info}", package.version));
+        }
         Source::Clean => unreachable!(),
     };
     query(tool, &[flag, "--", &target], false)
@@ -162,6 +225,9 @@ pub enum Operation {
     },
     PacmanCache,
     AurCache,
+    Upgrade {
+        paru: bool,
+    },
 }
 
 pub struct Review {
@@ -194,6 +260,9 @@ impl Review {
                 }),
             };
         }
+        if source == Source::Updates {
+            return upgrade_review(packages);
+        }
         let targets: Vec<_> = packages.iter().map(Package::target).collect();
         if source == Source::Installed {
             return removal(targets, false);
@@ -207,6 +276,39 @@ impl Review {
         let summary = format!("{summary}\n\nCommand:\n  {tool} {}", args.join(" "));
         Ok(Self { operation, summary })
     }
+}
+
+fn upgrade_review(packages: &[Package]) -> Result<Review> {
+    if packages.is_empty() {
+        return Err("There are no updates to apply. Press F5 to check again.".into());
+    }
+    let paru = Path::new("/usr/bin/paru").is_file();
+    let operation = Operation::Upgrade { paru };
+    let (tool, args) = &operation.commands()[0];
+    let width = packages
+        .iter()
+        .map(|package| package.name.len())
+        .max()
+        .unwrap_or(0);
+    let rows = packages
+        .iter()
+        .map(|package| {
+            let repo = if package.repo.is_empty() {
+                ""
+            } else {
+                &package.repo
+            };
+            format!("  {:width$}  {}  {repo}", package.name, package.version)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let aur = if paru { " and the AUR" } else { "" };
+    let summary = format!(
+        "Upgrade {} (system upgrade of the repositories{aur}):\n\n{rows}\n\nThe command syncs the package databases first, so it can include newer versions than this list. Pacman shows the final plan and asks before it changes anything.\n\nCommand:\n  {tool} {}",
+        count(packages.len(), "package", "packages"),
+        args.join(" ")
+    );
+    Ok(Review { operation, summary })
 }
 
 /// Lists what Pacman would install, dependencies included, without a lock or root.
@@ -464,6 +566,8 @@ impl Operation {
                 ("sudo", args(&["paccache", "-ruk0"])),
             ],
             Self::AurCache => vec![("paru", args(&["-Sc", "--aur"]))],
+            Self::Upgrade { paru: true } => vec![("paru", args(&["-Syu"]))],
+            Self::Upgrade { paru: false } => vec![("sudo", args(&["pacman", "-Syu"]))],
         }
     }
 
@@ -486,7 +590,10 @@ impl Operation {
         }
 
         let result = self.run_commands();
-        if matches!(self, Self::Install(..) | Self::Remove { .. }) {
+        if matches!(
+            self,
+            Self::Install(..) | Self::Remove { .. } | Self::Upgrade { .. }
+        ) {
             refresh_package_lists();
         }
         if result.is_ok() && matches!(self, Self::Remove { .. }) {
@@ -575,6 +682,11 @@ fn system_path() -> OsString {
 }
 
 fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
+    query_codes(tool, args, if allow_empty { &[1] } else { &[] })
+}
+
+/// Runs a read-only tool. An empty answer with one of `empty_codes` means "nothing found".
+fn query_codes(tool: &str, args: &[&str], empty_codes: &[i32]) -> Result<String> {
     let seconds = if tool == "paru" && args == ["-Slqa"] {
         60
     } else {
@@ -595,8 +707,10 @@ fn query(tool: &str, args: &[&str], allow_empty: bool) -> Result<String> {
         .output()
         .map_err(|error| format!("{tool}: {error}"))?;
     if output.status.success()
-        || (allow_empty
-            && output.status.code() == Some(1)
+        || (output
+            .status
+            .code()
+            .is_some_and(|code| empty_codes.contains(&code))
             && output.stdout.is_empty()
             && output.stderr.is_empty())
     {

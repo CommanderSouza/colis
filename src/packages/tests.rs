@@ -84,7 +84,56 @@ fn removal_review_shows_the_plan_from_pacman() {
 
 #[test]
 fn tools_without_a_fixture_never_reach_the_system() {
-    assert_eq!(list(Source::Aur).unwrap_err(), "paru is not installed.");
+    assert_eq!(
+        query("yay", &["-Slqa"], false).unwrap_err(),
+        "yay is not installed."
+    );
+}
+
+#[test]
+fn update_lines_become_packages_and_noise_is_ignored() {
+    let packages = parse_updates(
+        "fzf 0.68.0-1 -> 0.69.0-1\nwarning: odd\n-bad 1 -> 2\nyay-bin 1.0-1 -> 1.1-1\n",
+        &|name| {
+            if name == "fzf" {
+                "extra".into()
+            } else {
+                String::new()
+            }
+        },
+    );
+    assert_eq!(packages.len(), 2);
+    assert_eq!(packages[0].version, "0.68.0-1 → 0.69.0-1");
+    assert_eq!(packages[0].repo, "extra");
+    assert_eq!(packages[1].repo, "");
+}
+
+#[test]
+fn updates_merge_repositories_and_aur_with_repo_names() {
+    let packages = list(Source::Updates).unwrap();
+    let rows: Vec<_> = packages
+        .iter()
+        .map(|package| format!("{} {} {}", package.name, package.repo, package.version))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "fzf extra 0.68.0-1 → 0.69.0-1",
+            "neovim extra 0.11.6-1 → 0.12.0-1",
+            "yay-bin aur 12.5.0-1 → 12.5.1-1"
+        ]
+    );
+}
+
+#[test]
+fn upgrade_uses_paru_or_sudo_pacman_and_never_auto_confirms() {
+    let paru = Operation::Upgrade { paru: true }.commands();
+    assert_eq!(paru[0].0, "paru");
+    assert_eq!(paru[0].1, ["-Syu"]);
+    let pacman = Operation::Upgrade { paru: false }.commands();
+    assert_eq!(pacman[0].0, "sudo");
+    assert_eq!(pacman[0].1, ["pacman", "-Syu"]);
+    assert!(upgrade_review(&[]).is_err());
 }
 
 #[test]

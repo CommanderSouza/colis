@@ -1,5 +1,5 @@
 pkgname=colis
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='A Noctalia terminal package manager for Arch Linux'
 arch=('x86_64')

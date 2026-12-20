@@ -1,0 +1,6 @@
+#!/bin/sh
+# Pending AUR updates for tests.
+case "$1" in
+    -Qua) printf '%s\n' 'yay-bin 12.5.0-1 -> 12.5.1-1' ;;
+    *) printf 'Unexpected paru call: %s\n' "$*" >&2; exit 2 ;;
+esac

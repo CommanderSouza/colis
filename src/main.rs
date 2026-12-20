@@ -19,7 +19,7 @@ use signal_hook::{consts::SIGINT, flag, low_level};
 use app::App;
 use packages::{Operation, Source};
 
-const USAGE: &str = "Usage: colis [repo|aur|installed|clean]";
+const USAGE: &str = "Usage: colis [repo|aur|installed|clean|updates]";
 
 fn main() -> ExitCode {
     let source = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
@@ -29,13 +29,14 @@ fn main() -> ExitCode {
             "aur" => Source::Aur,
             "installed" => Source::Installed,
             "clean" => Source::Clean,
+            "updates" => Source::Updates,
             "-V" | "--version" => {
                 println!("colis {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             "-h" | "--help" => {
                 println!(
-                    "Colis — terminal package manager for Arch Linux\n\n{USAGE}\n\nModes:\n  repo       Repositories (default)\n  aur        AUR packages through Paru\n  installed  Installed packages\n  clean      Orphans and package caches\n\nPress ? inside Colis for keyboard shortcuts."
+                    "Colis — terminal package manager for Arch Linux\n\n{USAGE}\n\nModes:\n  repo       Repositories (default)\n  aur        AUR packages through Paru\n  installed  Installed packages\n  clean      Orphans and package caches\n  updates    Available updates and system upgrade\n\nPress ? inside Colis for keyboard shortcuts."
                 );
                 return ExitCode::SUCCESS;
             }
